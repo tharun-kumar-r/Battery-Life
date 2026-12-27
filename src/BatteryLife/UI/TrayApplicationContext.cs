@@ -20,6 +20,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private AppSettings _settings;
     private AlertForm? _alertForm;
     private bool _settingsOpen;
+    private bool _closingIntentionally;
     private bool _disposed;
 
     public TrayApplicationContext(bool launchedAtStartup)
@@ -83,6 +84,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         // NotifyIcon.Text has a hard 63-character limit on Windows.
         _notifyIcon.Text = text.Length <= 63 ? text : text[..63];
+
+        // If an out-of-range alert is active but the popup is missing/hidden, re-show it.
+        if (_monitorService.ActiveAlert != AlertKind.None &&
+            (_alertForm is null || _alertForm.IsDisposed || !_alertForm.Visible))
+        {
+            ShowAlertPopup(_monitorService.ActiveAlert, status, playSound: true);
+        }
     }
 
     private void ShowAlertPopup(AlertKind alertKind, BatteryStatus? status, bool playSound)
@@ -96,22 +104,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _alertForm = new AlertForm();
             _alertForm.SettingsRequested += OpenSettings;
-            _alertForm.DismissRequested += () =>
-            {
-                if (_monitorService.ActiveAlert != AlertKind.None)
-                {
-                    return;
-                }
-
-                _soundService.Stop();
-                CloseAlertPopup();
-            };
+            _alertForm.DismissRequested += OnDismissOrRetrigger;
+            _alertForm.CloseBlocked += OnDismissOrRetrigger;
+            _alertForm.FormClosed += OnAlertFormClosed;
         }
 
         var canDismiss = alertKind == AlertKind.None;
         _alertForm.UpdateContent(alertKind, status, canDismiss);
         _alertForm.Show();
+        _alertForm.TopMost = true;
         _alertForm.BringToFront();
+        _alertForm.Activate();
 
         if (playSound && _settings.SoundEnabled)
         {
@@ -126,6 +129,53 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
+    private void OnDismissOrRetrigger()
+    {
+        // Re-check current hardware state first in case the cable was just plugged/unplugged.
+        _monitorService.Evaluate();
+
+        if (_monitorService.ActiveAlert != AlertKind.None)
+        {
+            // Still out of range: keep window open and re-trigger the plug/unplug alert.
+            ShowAlertPopup(_monitorService.ActiveAlert, _monitorService.LastStatus, playSound: true);
+            return;
+        }
+
+        _soundService.Stop();
+        CloseAlertPopup();
+    }
+
+    private void OnAlertFormClosed(object? sender, FormClosedEventArgs e)
+    {
+        if (_disposed ||
+            _closingIntentionally ||
+            _monitorService.ActiveAlert == AlertKind.None ||
+            e.CloseReason is CloseReason.ApplicationExitCall or CloseReason.WindowsShutDown)
+        {
+            return;
+        }
+
+        // Fallback safety: if Windows/external tool closed the popup while still out of range,
+        // immediately re-open and re-trigger the alert on the next message-loop tick.
+        var syncContext = SynchronizationContext.Current;
+        if (syncContext is not null)
+        {
+            syncContext.Post(_ =>
+            {
+                if (_disposed || _closingIntentionally)
+                {
+                    return;
+                }
+
+                _monitorService.Evaluate();
+                if (_monitorService.ActiveAlert != AlertKind.None)
+                {
+                    ShowAlertPopup(_monitorService.ActiveAlert, _monitorService.LastStatus, playSound: true);
+                }
+            }, null);
+        }
+    }
+
     private void CloseAlertPopup()
     {
         if (_alertForm is null)
@@ -135,10 +185,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         var form = _alertForm;
         _alertForm = null;
-        if (!form.IsDisposed)
+        _closingIntentionally = true;
+        try
         {
-            form.Hide();
-            form.Dispose();
+            form.FormClosed -= OnAlertFormClosed;
+            if (!form.IsDisposed)
+            {
+                form.Hide();
+                form.Dispose();
+            }
+        }
+        finally
+        {
+            _closingIntentionally = false;
         }
 
         NativeMethods.TrimMemory();

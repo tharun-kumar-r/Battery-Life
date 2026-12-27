@@ -23,6 +23,7 @@ internal sealed class AlertForm : Form
 
     public event Action? SettingsRequested;
     public event Action? DismissRequested;
+    public event Action? CloseBlocked;
 
     public AlertForm()
     {
@@ -48,7 +49,7 @@ internal sealed class AlertForm : Form
 
         _iconBox = new PictureBox
         {
-            Location = new Point(94, 28),
+            Location = new Point(94, 16),
             Size = new Size(40, 40),
             SizeMode = PictureBoxSizeMode.CenterImage,
             TabStop = false
@@ -56,9 +57,9 @@ internal sealed class AlertForm : Form
 
         _statusLabel = new Label
         {
-            Font = new Font("Segoe UI", 11F, FontStyle.Bold, GraphicsUnit.Point),
-            Location = new Point(8, 72),
-            Size = new Size(213, 28),
+            Font = new Font("Segoe UI", 9.75F, FontStyle.Bold, GraphicsUnit.Point),
+            Location = new Point(8, 58),
+            Size = new Size(213, 42),
             TextAlign = ContentAlignment.MiddleCenter
         };
 
@@ -129,8 +130,8 @@ internal sealed class AlertForm : Form
 
         var (assetName, message) = alertKind switch
         {
-            AlertKind.BatteryFull => ("full.bmp", "Battery is fully charged."),
-            AlertKind.BatteryLow => ("low.bmp", "Battery is low."),
+            AlertKind.BatteryFull => ("full.bmp", "Battery is fully charged.\nUnplug the charger."),
+            AlertKind.BatteryLow => ("low.bmp", "Battery is low.\nPlug in the charger."),
             _ when status is { HasBattery: true } s =>
                 (s.PowerLine == PowerLineState.Online ? "full.bmp" : "low.bmp",
                  $"Battery: {s.Percent}% ({(s.PowerLine == PowerLineState.Online ? "Plugged in" : "On battery")})"),
@@ -147,9 +148,17 @@ internal sealed class AlertForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (!_canDismiss && e.CloseReason == CloseReason.UserClosing)
+        if (!_canDismiss &&
+            e.CloseReason is not CloseReason.ApplicationExitCall and not CloseReason.WindowsShutDown)
         {
             e.Cancel = true;
+            TopMost = true;
+            BringToFront();
+            Activate();
+            if (IsHandleCreated && !IsDisposed)
+            {
+                BeginInvoke(() => CloseBlocked?.Invoke());
+            }
             return;
         }
 
