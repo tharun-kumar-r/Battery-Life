@@ -1,0 +1,184 @@
+using BatteryLife.Core;
+using BatteryLife.Services;
+
+namespace BatteryLife.UI;
+
+/// <summary>
+/// Headless tray application host. Zero Forms are kept alive in memory while idle.
+/// </summary>
+internal sealed class TrayApplicationContext : ApplicationContext
+{
+    private readonly SettingsService _settingsService;
+    private readonly SoundService _soundService;
+    private readonly BatteryMonitorService _monitorService;
+    private readonly CancellationTokenSource _shutdownCts = new();
+    private readonly Icon _trayIcon;
+    private readonly ContextMenuStrip _contextMenu;
+    private readonly NotifyIcon _notifyIcon;
+
+    private AppSettings _settings;
+    private AlertForm? _alertForm;
+    private bool _settingsOpen;
+    private bool _disposed;
+
+    public TrayApplicationContext()
+    {
+        _settingsService = new SettingsService();
+        _settings = _settingsService.Load();
+        _soundService = new SoundService();
+        _monitorService = new BatteryMonitorService(_settings);
+
+        _trayIcon = AssetLoader.LoadIcon("app.ico");
+
+        _contextMenu = new ContextMenuStrip();
+        var settingsItem = new ToolStripMenuItem("Settings");
+        var exitItem = new ToolStripMenuItem("Exit");
+        settingsItem.Click += (_, _) => OpenSettings();
+        exitItem.Click += (_, _) => ExitThread();
+        _contextMenu.Items.AddRange([settingsItem, exitItem]);
+
+        _notifyIcon = new NotifyIcon
+        {
+            Icon = _trayIcon,
+            Text = Constants.TrayTooltipPrefix,
+            ContextMenuStrip = _contextMenu,
+            Visible = true
+        };
+        _notifyIcon.DoubleClick += (_, _) => ShowAlertPopup(_monitorService.ActiveAlert, _monitorService.LastStatus, playSound: false);
+
+        _monitorService.AlertTriggered += OnAlertTriggered;
+        _monitorService.AlertCleared += OnAlertCleared;
+        _monitorService.StatusUpdated += OnStatusUpdated;
+
+        _monitorService.Start();
+
+        if (_settings.ClearTempOnStartup)
+        {
+            _ = TempCleanupService.CleanAsync(_shutdownCts.Token);
+        }
+    }
+
+    private void OnAlertTriggered(AlertKind alertKind, BatteryStatus status)
+    {
+        ShowAlertPopup(alertKind, status, playSound: true);
+    }
+
+    private void OnAlertCleared()
+    {
+        _soundService.Stop();
+        CloseAlertPopup();
+    }
+
+    private void OnStatusUpdated(BatteryStatus status)
+    {
+        var text = status.HasBattery
+            ? $"{Constants.TrayTooltipPrefix} - {status.Percent}% ({(status.PowerLine == PowerLineState.Online ? "Charging" : "Discharging")})"
+            : Constants.TrayTooltipPrefix;
+
+        // NotifyIcon.Text has a hard 63-character limit on Windows.
+        _notifyIcon.Text = text.Length <= 63 ? text : text[..63];
+    }
+
+    private void ShowAlertPopup(AlertKind alertKind, BatteryStatus? status, bool playSound)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_alertForm is null || _alertForm.IsDisposed)
+        {
+            _alertForm = new AlertForm();
+            _alertForm.SettingsRequested += OpenSettings;
+            _alertForm.DismissRequested += () =>
+            {
+                _soundService.Stop();
+                CloseAlertPopup();
+            };
+        }
+
+        _alertForm.UpdateContent(alertKind, status);
+        _alertForm.Show();
+        _alertForm.BringToFront();
+
+        if (playSound && _settings.SoundEnabled)
+        {
+            var soundPath = alertKind == AlertKind.BatteryFull
+                ? _settings.FullSoundPath
+                : _settings.LowSoundPath;
+
+            if (!_soundService.TryPlay(soundPath, alertKind, out var errorMessage) && errorMessage is not null)
+            {
+                MessageBox.Show(errorMessage, "No Sound Files Found", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+    }
+
+    private void CloseAlertPopup()
+    {
+        if (_alertForm is null)
+        {
+            return;
+        }
+
+        var form = _alertForm;
+        _alertForm = null;
+        if (!form.IsDisposed)
+        {
+            form.Hide();
+            form.Dispose();
+        }
+    }
+
+    private void OpenSettings()
+    {
+        if (_disposed || _settingsOpen)
+        {
+            return;
+        }
+
+        _settingsOpen = true;
+        try
+        {
+            using var settingsForm = new SettingsForm(_settings, _settingsService);
+            var dialogResult = _alertForm is { IsDisposed: false, Visible: true }
+                ? settingsForm.ShowDialog(_alertForm)
+                : settingsForm.ShowDialog();
+
+            if (dialogResult == DialogResult.OK)
+            {
+                _settings = settingsForm.ResultSettings;
+                _monitorService.UpdateSettings(_settings);
+            }
+        }
+        finally
+        {
+            _settingsOpen = false;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_disposed)
+        {
+            _disposed = true;
+            _shutdownCts.Cancel();
+            _shutdownCts.Dispose();
+
+            _monitorService.AlertTriggered -= OnAlertTriggered;
+            _monitorService.AlertCleared -= OnAlertCleared;
+            _monitorService.StatusUpdated -= OnStatusUpdated;
+            _monitorService.Dispose();
+
+            _soundService.Dispose();
+            CloseAlertPopup();
+
+            _notifyIcon.Visible = false;
+            _notifyIcon.Dispose();
+            _contextMenu.Dispose();
+            _trayIcon.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+}

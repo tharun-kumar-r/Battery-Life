@@ -1,45 +1,90 @@
 # Battery Life Application
 
-A simple yet useful Windows application that provides voice notifications when your battery is low and needs charging, and when your battery is nearly full. This open-source project is designed to make battery management easy and efficient, especially for users who need audible alerts.
+A lightweight, event-driven Windows system tray application that alerts you with a popup and voice notification when your battery drops below a minimum threshold or reaches your target full charge level.
 
 ## Features
 
-- **Voice Notifications**: Alerts you when your battery is low and needs charging.
-- **Full Charge Notification**: Notifies you when your battery is almost fully charged, prompting you to unplug the charger.
-- **Simple Installation**: Set up in a few easy steps.
-- **Open Source**: Free for anyone to download, modify, and improve.
+- **Zero-Polling Background Monitoring**: Uses native Win32 power notifications (`WM_POWERBROADCAST` with `GUID_ACDC_POWER_SOURCE` & `GUID_BATTERY_PERCENTAGE_REMAINING`) instead of background polling timers.
+- **Minimal CPU & RAM Footprint**: Runs headless via `ApplicationContext` with zero forms resident in memory while idle, enables Windows Efficiency Mode (EcoQoS), and lazily creates/disposes UI dialogs on demand.
+- **Voice & Visual Notifications**: Alerts when battery is low (unplugged) or nearly full (plugged in), automatically clearing when the charger state changes.
+- **Custom Sound Files**: Choose custom `.wav` alert sounds per event or reset to defaults anytime.
+- **Optional Temp Cleanup**: Asynchronously removes unlocked files and empty directories in `%TEMP%` on startup when enabled.
+- **Single-Instance Guard**: Prevents duplicate background instances from running.
 
-## Installation Process
+## Architecture
 
-Follow these simple steps to set up the Battery Life Application:
+```text
+Battery-Life/
+├── BatteryLife.sln
+├── installer/
+│   └── Setup Script.iss              # Inno Setup installer script (Release publish)
+├── Output/
+│   └── Battery Life Setup.exe        # Installer binary
+└── src/
+    └── BatteryLife/
+        ├── BatteryLife.csproj        # SDK-style .NET 10 WinForms project (zero NuGet deps)
+        ├── Program.cs                # Entry point, single-instance Mutex, EcoQoS
+        ├── Assets/                   # Embedded icons and bitmaps
+        ├── Core/                     # Settings model, BatteryStatus, AlertKind, Constants
+        ├── Native/                   # Win32 P/Invoke (power status, notifications, EcoQoS)
+        ├── Services/                 # Event-driven monitor, settings JSON, sound, temp cleanup
+        └── UI/                       # Headless tray host, lazy AlertForm & SettingsForm
+```
 
-1. **Clone or Download Output Folder**:
-   - After Clone or download Run **Battery Life Setup.exe** located in Output Folder. Next -> next -> Install -> Finish. 
-2. **Restart Your Computer**:
-   - After completing the setup, restart your computer to ensure the application starts automatically and functions properly.
+## Installation
 
-## How It Works
+### Windows (PowerShell one-liner — no admin needed)
 
-Once installed, the application will automatically run at startup and monitor your battery status. When the battery level drops below a certain threshold, you will hear a voice notification prompting you to plug in the charger. Similarly, when your battery is almost fully charged, you'll receive an audio alert letting you know it's time to unplug the charger.
+```powershell
+irm https://github.com/tharun-kumar-r/Battery-Life/releases/latest/download/install.ps1 | iex
+```
+
+Or download **`Battery-Life-Setup-vX.Y.Z.exe`** (GUI installer) or **`Battery-Life-vX.Y.Z-win-x64.zip`** (portable bundle with `Sound/` files and installer scripts) from the [Releases](https://github.com/tharun-kumar-r/Battery-Life/releases) page.
+
+### Linux / macOS / Git Bash / WSL (shell script)
+
+```bash
+curl -fsSL https://github.com/tharun-kumar-r/Battery-Life/releases/latest/download/install.sh | bash
+```
+
+- On **Git Bash / MSYS / Cygwin**, the script delegates to `install.ps1` and installs natively on Windows.
+- On **Linux / macOS**, it downloads and verifies the full release bundle (`Battery Life.exe` + `Sound/charged.wav` + `Sound/uncharged.wav`) to your local apps folder (`~/.local/share/battery-life` or `~/Applications/Battery Life`). Note that Battery Life is a Windows desktop app (`.NET 10 WinForms` + Win32 power APIs) and requires Windows (or Wine) to run.
+
+### Uninstall
+
+```powershell
+# Windows
+.\install.ps1 -Uninstall
+```
+
+```bash
+# Linux / macOS
+./install.sh --uninstall
+```
+
+## Build & Run
+
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/) (or .NET 10 Desktop Runtime to run the built executable) on Windows:
+
+```powershell
+# Build Release
+dotnet build BatteryLife.sln -c Release
+
+# Run
+dotnet run --project src\BatteryLife\BatteryLife.csproj -c Release
+
+# Publish for installer
+dotnet publish src\BatteryLife\BatteryLife.csproj -c Release
+```
+
+Settings are stored in `%LocalAppData%\Battery Life\settings.json`, and custom sounds are stored in `%LocalAppData%\Battery Life\Sound\`.
 
 ## Contributing
-
-This project is open-source and welcomes contributions! If you have ideas to improve the application or want to add new features, feel free to:
 
 1. Fork the repository.
 2. Make your changes in a new branch.
 3. Submit a pull request for review.
 
-All contributions are appreciated, whether it's fixing a bug, improving the code, or adding new functionality.
-
 ## License
 
-This project is licensed under the [MIT License](https://github.com/tharun-kumar-r/Battery-Life?tab=MIT-1-ov-file), meaning you can freely use, modify, and distribute the software as long as you include the original copyright and license notice.
-
----
-
-### Contact
-
-If you encounter any issues or have suggestions, please open an issue in the repository or reach out via email.
-
-Happy coding!
+This project is licensed under the [MIT License](License.md).

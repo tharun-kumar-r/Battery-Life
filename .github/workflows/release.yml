@@ -1,0 +1,219 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override (e.g. 2.1.0). Leave empty to auto-bump from latest tag."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag, Build Bundle, Installer & Publish Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Calculate next version tag
+        id: version
+        shell: pwsh
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version }}
+        run: |
+          git fetch --tags --force
+
+          if (-not [string]::IsNullOrWhiteSpace($env:VERSION_OVERRIDE)) {
+            $nextVersion = $env:VERSION_OVERRIDE.Trim().TrimStart('v', 'V')
+            if ($nextVersion -notmatch '^\d+\.\d+\.\d+$') {
+              throw "Invalid version override '$nextVersion'. Expected format: MAJOR.MINOR.PATCH (e.g. 2.1.0)."
+            }
+          }
+          else {
+            $bestTag = $null
+            $bestVer = [Version]"0.0.0"
+
+            foreach ($tag in (git tag --list)) {
+              if ($tag -match '^[vV]?(\d+)\.(\d+)(?:\.(\d+))?$') {
+                $major = [int]$Matches[1]
+                $minor = [int]$Matches[2]
+                $patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+                $ver = [Version]::new($major, $minor, $patch)
+
+                if ($ver -gt $bestVer) {
+                  $bestVer = $ver
+                  $bestTag = $tag
+                }
+              }
+            }
+
+            $logRange = if ($bestTag) { "$bestTag..HEAD" } else { "HEAD" }
+            $commits = (git log $logRange --pretty=format:"%s%n%b" 2>$null) -join "`n"
+
+            $major = $bestVer.Major
+            $minor = $bestVer.Minor
+            $patch = $bestVer.Build
+
+            if ($null -eq $bestTag) {
+              $major = 1; $minor = 0; $patch = 0
+            }
+            elseif ($commits -match '(?m)(^\[major\]|BREAKING CHANGE:|^[a-z]+(\([^)]+\))?!:)') {
+              $major += 1; $minor = 0; $patch = 0
+            }
+            elseif ($commits -match '(?m)(^\[minor\]|^feat(\([^)]+\))?:)') {
+              $minor += 1; $patch = 0
+            }
+            else {
+              $patch += 1
+            }
+
+            $nextVersion = "$major.$minor.$patch"
+          }
+
+          $tagName = "v$nextVersion"
+
+          while (git tag --list $tagName) {
+            $parts = $nextVersion.Split('.')
+            $nextVersion = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
+            $tagName = "v$nextVersion"
+          }
+
+          Write-Host "Latest tag: $bestTag"
+          Write-Host "Next version: $nextVersion ($tagName)"
+          "version=$nextVersion" >> $env:GITHUB_OUTPUT
+          "tag=$tagName" >> $env:GITHUB_OUTPUT
+
+      - name: Validate installer scripts
+        shell: pwsh
+        run: |
+          # Validate PowerShell installer syntax
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "installer\install.ps1").Path,
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            throw "install.ps1 syntax errors:`n$($errors | Out-String)"
+          }
+
+          # Normalize LF line endings and validate Bash installer syntax
+          $shPath = (Resolve-Path "installer\install.sh").Path
+          $content = [IO.File]::ReadAllText($shPath) -replace "`r`n", "`n"
+          [IO.File]::WriteAllText($shPath, $content, [Text.UTF8Encoding]::new($false))
+          bash -n $shPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "install.sh syntax validation failed."
+          }
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publish Windows executable, sound files & resources
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dotnet publish src\BatteryLife\BatteryLife.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:PublishSingleFile=true `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -p:Version=$env:VERSION `
+            -p:AssemblyVersion="$env:VERSION.0" `
+            -p:FileVersion="$env:VERSION.0" `
+            -o artifacts\publish
+
+          # Verify all required release files (EXE + default sound files) are present and non-empty
+          $requiredFiles = @(
+            "artifacts\publish\Battery Life.exe",
+            "artifacts\publish\Sound\charged.wav",
+            "artifacts\publish\Sound\uncharged.wav"
+          )
+          foreach ($file in $requiredFiles) {
+            if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) {
+              throw "Required release file missing or empty: $file"
+            }
+          }
+
+          # Stage portable ZIP bundle containing EXE, Sound files, installer scripts & docs
+          $portableDir = "artifacts\portable"
+          New-Item -ItemType Directory -Force -Path $portableDir, "artifacts\release" | Out-Null
+          Copy-Item "artifacts\publish\*" $portableDir -Recurse -Force
+          Copy-Item "installer\install.ps1", "installer\install.sh", "License.md", "README.md" $portableDir -Force
+
+          Compress-Archive -Path "$portableDir\*" -DestinationPath "artifacts\release\Battery-Life-v$env:VERSION-win-x64.zip" -Force
+
+          # Standalone EXE (also embeds charged.wav & uncharged.wav as fallback resources)
+          Copy-Item "artifacts\publish\Battery Life.exe" "artifacts\release\Battery-Life-v$env:VERSION-win-x64.exe" -Force
+
+          # Standalone cross-platform installer scripts
+          Copy-Item "installer\install.ps1" "artifacts\release\install.ps1" -Force
+          Copy-Item "installer\install.sh" "artifacts\release\install.sh" -Force
+
+      - name: Build Inno Setup installer (with EXE, Sound files & resources)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+
+          $publishDir = (Resolve-Path "artifacts\publish").Path
+          $outputDir = (Resolve-Path "artifacts\release").Path
+
+          & $iscc `
+            "/DMyAppVersion=$env:VERSION" `
+            "/DPublishDir=$publishDir" `
+            "/DOutputBaseName=Battery-Life-Setup-v$env:VERSION" `
+            "/O$outputDir" `
+            "installer\Setup Script.iss"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compiler failed with exit code $LASTEXITCODE."
+          }
+
+          Write-Host "Release artifacts:"
+          Get-ChildItem artifacts\release | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Create and push git tag
+        shell: pwsh
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a $env:TAG -m "Release $env:TAG"
+          git push origin $env:TAG
+
+      - name: Create GitHub Release and attach all artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $files = Get-ChildItem "artifacts\release\*" -File | ForEach-Object { $_.FullName }
+          gh release create $env:TAG @files `
+            --title "Battery Life $env:TAG" `
+            --generate-notes

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>BatteryLife</RootNamespace>
+    <AssemblyName>Battery Life</AssemblyName>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+
+    <!-- Low-footprint runtime defaults for an always-on idle tray worker -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+
+    <!-- Assembly metadata -->
+    <Product>Battery Life</Product>
+    <Title>Battery Life</Title>
+    <Description>Lightweight event-driven battery charging notifier</Description>
+    <Company>Rajsoft Technologies</Company>
+    <Copyright>Copyright © Rajsoft 2024-2026</Copyright>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="BatteryLife.Assets.app.ico" />
+    <EmbeddedResource Include="Assets\full.bmp" LogicalName="BatteryLife.Assets.full.bmp" />
+    <EmbeddedResource Include="Assets\low.bmp" LogicalName="BatteryLife.Assets.low.bmp" />
+    <EmbeddedResource Include="Assets\dismiss.bmp" LogicalName="BatteryLife.Assets.dismiss.bmp" />
+    <EmbeddedResource Include="Assets\settings.bmp" LogicalName="BatteryLife.Assets.settings.bmp" />
+
+    <!-- Fallback embedded copies so even the standalone single-file EXE plays default alerts -->
+    <EmbeddedResource Include="Sound\charged.wav" LogicalName="BatteryLife.Sound.charged.wav" />
+    <EmbeddedResource Include="Sound\uncharged.wav" LogicalName="BatteryLife.Sound.uncharged.wav" />
+
+    <!-- Ship physical WAV files alongside the EXE so installers & users can customize them -->
+    <Content Include="Sound\charged.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="Sound\uncharged.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+</Project>
