@@ -19,6 +19,7 @@ internal sealed class AlertForm : Form
     private Bitmap? _dismissImage;
     private bool _dragging;
     private Point _dragStart;
+    private bool _canDismiss = true;
 
     public event Action? SettingsRequested;
     public event Action? DismissRequested;
@@ -115,8 +116,17 @@ internal sealed class AlertForm : Form
         ResumeLayout(false);
     }
 
-    public void UpdateContent(AlertKind alertKind, BatteryStatus? status)
+    public void UpdateContent(AlertKind alertKind, BatteryStatus? status, bool canDismiss)
     {
+        _canDismiss = canDismiss;
+        _dismissButton.Visible = canDismiss;
+        _dismissButton.Enabled = canDismiss;
+
+        // Center Settings button when Dismiss is hidden (active out-of-range alert).
+        _settingsButton.Location = canDismiss
+            ? new Point(87, 9)
+            : new Point(105, 9);
+
         var (assetName, message) = alertKind switch
         {
             AlertKind.BatteryFull => ("full.bmp", "Battery is fully charged."),
@@ -133,6 +143,17 @@ internal sealed class AlertForm : Form
         _statusImage = AssetLoader.LoadBitmap(assetName);
         _iconBox.Image = _statusImage;
         oldImage?.Dispose();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_canDismiss && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        base.OnFormClosing(e);
     }
 
     private void AttachDragHandlers(Control control)

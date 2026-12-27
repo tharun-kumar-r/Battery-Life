@@ -13,7 +13,6 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
 
     <!-- Low-footprint runtime defaults for an always-on idle tray worker -->
-    <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>

@@ -98,12 +98,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _alertForm.SettingsRequested += OpenSettings;
             _alertForm.DismissRequested += () =>
             {
+                if (_monitorService.ActiveAlert != AlertKind.None)
+                {
+                    return;
+                }
+
                 _soundService.Stop();
                 CloseAlertPopup();
             };
         }
 
-        _alertForm.UpdateContent(alertKind, status);
+        var canDismiss = alertKind == AlertKind.None;
+        _alertForm.UpdateContent(alertKind, status, canDismiss);
         _alertForm.Show();
         _alertForm.BringToFront();
 

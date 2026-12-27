@@ -85,14 +85,14 @@ internal sealed class BatteryMonitorService : IDisposable
         switch (ActiveAlert)
         {
             case AlertKind.BatteryFull:
-                if (status.PowerLine == PowerLineState.Offline)
+                if (status.PowerLine == PowerLineState.Offline || status.Percent < _settings.MaxPercent)
                 {
                     ClearAlertIfActive();
                 }
                 return;
 
             case AlertKind.BatteryLow:
-                if (status.PowerLine == PowerLineState.Online)
+                if (status.PowerLine == PowerLineState.Online || status.Percent > _settings.MinPercent)
                 {
                     ClearAlertIfActive();
                 }
