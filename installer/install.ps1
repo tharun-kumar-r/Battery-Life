@@ -128,22 +128,22 @@ try {
     $shortcut.TargetPath = $installedExe
     $shortcut.WorkingDirectory = $InstallDir
     $shortcut.IconLocation = "$installedExe,0"
-    $shortcut.Description = "Battery charging notifier"
+    $shortcut.Description = "Lightweight battery charging notifier by teraglob (https://teraglob.com/)"
     $shortcut.Save()
 
-    # Register optional autostart at login
+    # Register optional autostart at login (with --startup to defer disk I/O and keep login impact low)
     if (-not $NoAutoStart) {
         if (-not (Test-Path $RunKeyPath)) {
             New-Item -Path $RunKeyPath -Force | Out-Null
         }
-        Set-ItemProperty -Path $RunKeyPath -Name $AppName -Value "`"$installedExe`""
+        Set-ItemProperty -Path $RunKeyPath -Name $AppName -Value "`"$installedExe`" --startup"
     }
 
-    Write-Host "$AppName installed successfully to $InstallDir" -ForegroundColor Green
+    Write-Host "$AppName by teraglob (https://teraglob.com/) installed successfully to $InstallDir" -ForegroundColor Green
 
     if (-not $NoLaunch) {
         Write-Host "Starting $AppName..." -ForegroundColor Cyan
-        Start-Process -FilePath $installedExe -WorkingDirectory $InstallDir
+        Start-Process -FilePath $installedExe -ArgumentList "--startup" -WorkingDirectory $InstallDir
     }
 }
 finally {

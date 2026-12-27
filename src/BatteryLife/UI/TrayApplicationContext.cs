@@ -1,4 +1,5 @@
 using BatteryLife.Core;
+using BatteryLife.Native;
 using BatteryLife.Services;
 
 namespace BatteryLife.UI;
@@ -21,7 +22,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private bool _settingsOpen;
     private bool _disposed;
 
-    public TrayApplicationContext()
+    public TrayApplicationContext(bool launchedAtStartup)
     {
         _settingsService = new SettingsService();
         _settings = _settingsService.Load();
@@ -54,8 +55,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         if (_settings.ClearTempOnStartup)
         {
-            _ = TempCleanupService.CleanAsync(_shutdownCts.Token);
+            // Defer disk I/O during Windows login so startup impact stays Low.
+            var delay = launchedAtStartup ? TimeSpan.FromMinutes(2) : TimeSpan.FromSeconds(5);
+            _ = TempCleanupService.CleanAsync(delay, _shutdownCts.Token);
         }
+
+        // Release cold startup pages once initialization completes so idle RAM stays minimal.
+        NativeMethods.TrimMemory();
     }
 
     private void OnAlertTriggered(AlertKind alertKind, BatteryStatus status)
@@ -128,6 +134,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             form.Hide();
             form.Dispose();
         }
+
+        NativeMethods.TrimMemory();
     }
 
     private void OpenSettings()
@@ -154,6 +162,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         finally
         {
             _settingsOpen = false;
+            NativeMethods.TrimMemory();
         }
     }
 

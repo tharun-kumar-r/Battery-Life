@@ -18,6 +18,7 @@ internal static class NativeMethods
     private const int ProcessPowerThrottling = 4;
     private const uint ProcessPowerThrottlingCurrentVersion = 1;
     private const uint ProcessPowerThrottlingExecutionSpeed = 0x1;
+    private const uint ProcessPowerThrottlingIgnoreTimerResolution = 0x4;
 
     private const byte BatteryFlagNoSystemBattery = 128;
     private const byte BatteryValueUnknown = 255;
@@ -59,6 +60,14 @@ internal static class NativeMethods
         in ProcessPowerThrottlingState processInformation,
         uint processInformationSize);
 
+    [DllImport("kernel32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessWorkingSetSize(
+        nint hProcess,
+        nint dwMinimumWorkingSetSize,
+        nint dwMaximumWorkingSetSize);
+
     [DllImport("user32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static extern nint RegisterPowerSettingNotification(
@@ -99,29 +108,73 @@ internal static class NativeMethods
     }
 
     /// <summary>
-    /// Opts the background monitor into Windows Efficiency Mode (EcoQoS) so the OS schedules
-    /// its minimal wakeups onto efficiency cores at lower power.
+    /// Enables Windows 11 Efficiency mode (green leaf badge in Task Manager) by combining
+    /// IDLE_PRIORITY_CLASS with EcoQoS execution-speed throttling and ignoring timer resolution.
     /// </summary>
     public static void TryEnableEfficiencyMode()
     {
         try
         {
+            using var currentProcess = System.Diagnostics.Process.GetCurrentProcess();
+            currentProcess.PriorityClass = System.Diagnostics.ProcessPriorityClass.Idle;
+        }
+        catch
+        {
+            // Safe to ignore if restricted.
+        }
+
+        try
+        {
+            const uint flags = ProcessPowerThrottlingExecutionSpeed | ProcessPowerThrottlingIgnoreTimerResolution;
             var state = new ProcessPowerThrottlingState
             {
                 Version = ProcessPowerThrottlingCurrentVersion,
-                ControlMask = ProcessPowerThrottlingExecutionSpeed,
-                StateMask = ProcessPowerThrottlingExecutionSpeed
+                ControlMask = flags,
+                StateMask = flags
             };
 
-            _ = SetProcessInformation(
-                GetCurrentProcess(),
-                ProcessPowerThrottling,
-                in state,
-                (uint)Marshal.SizeOf<ProcessPowerThrottlingState>());
+            if (!SetProcessInformation(
+                    GetCurrentProcess(),
+                    ProcessPowerThrottling,
+                    in state,
+                    (uint)Marshal.SizeOf<ProcessPowerThrottlingState>()))
+            {
+                // Fallback for older Windows 10 builds that do not support IGNORE_TIMER_RESOLUTION.
+                var fallback = new ProcessPowerThrottlingState
+                {
+                    Version = ProcessPowerThrottlingCurrentVersion,
+                    ControlMask = ProcessPowerThrottlingExecutionSpeed,
+                    StateMask = ProcessPowerThrottlingExecutionSpeed
+                };
+
+                _ = SetProcessInformation(
+                    GetCurrentProcess(),
+                    ProcessPowerThrottling,
+                    in fallback,
+                    (uint)Marshal.SizeOf<ProcessPowerThrottlingState>());
+            }
         }
         catch
         {
             // Unsupported on older Windows builds; safe to ignore.
+        }
+    }
+
+    /// <summary>
+    /// Compacts the managed heap and asks Windows to trim unused cold startup/UI pages
+    /// from the working set. Call only at idle boundaries (after startup or closing dialogs).
+    /// </summary>
+    public static void TrimMemory()
+    {
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            _ = SetProcessWorkingSetSize(GetCurrentProcess(), new nint(-1), new nint(-1));
+        }
+        catch
+        {
+            // Safe to ignore if restricted.
         }
     }
 

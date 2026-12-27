@@ -136,6 +136,7 @@ jobs:
             -r win-x64 `
             --self-contained false `
             -p:PublishSingleFile=true `
+            -p:PublishReadyToRun=true `
             -p:DebugType=none `
             -p:DebugSymbols=false `
             -p:Version=$env:VERSION `

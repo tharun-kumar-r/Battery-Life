@@ -6,9 +6,22 @@ namespace BatteryLife.Services;
 /// </summary>
 internal static class TempCleanupService
 {
-    public static Task CleanAsync(CancellationToken cancellationToken)
+    public static async Task CleanAsync(TimeSpan initialDelay, CancellationToken cancellationToken)
     {
-        return Task.Run(() => CleanDirectory(Path.GetTempPath(), cancellationToken), cancellationToken);
+        try
+        {
+            if (initialDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(initialDelay, cancellationToken).ConfigureAwait(false);
+            }
+
+            await Task.Run(() => CleanDirectory(Path.GetTempPath(), cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down before deferred cleanup ran.
+        }
     }
 
     private static void CleanDirectory(string rootPath, CancellationToken cancellationToken)

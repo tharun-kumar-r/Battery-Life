@@ -16,13 +16,17 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <TieredCompilationQuickJit>false</TieredCompilationQuickJit>
 
     <!-- Assembly metadata -->
     <Product>Battery Life</Product>
     <Title>Battery Life</Title>
     <Description>Lightweight event-driven battery charging notifier</Description>
-    <Company>Rajsoft Technologies</Company>
-    <Copyright>Copyright © Rajsoft 2024-2026</Copyright>
+    <Company>teraglob</Company>
+    <Copyright>Copyright © teraglob 2026</Copyright>
+    <PackageProjectUrl>https://teraglob.com/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/tharun-kumar-r/Battery-Life</RepositoryUrl>
     <Version>2.0.0</Version>
     <AssemblyVersion>2.0.0.0</AssemblyVersion>
     <FileVersion>2.0.0.0</FileVersion>

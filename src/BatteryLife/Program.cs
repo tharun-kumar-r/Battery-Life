@@ -7,7 +7,7 @@ namespace BatteryLife;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         using var singleInstanceMutex = new Mutex(initiallyOwned: true, Constants.SingleInstanceMutexName, out var isFirstInstance);
         if (!isFirstInstance)
@@ -19,7 +19,10 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
 
-        using var context = new TrayApplicationContext();
+        var launchedAtStartup = args.Any(arg =>
+            string.Equals(arg, "--startup", StringComparison.OrdinalIgnoreCase));
+
+        using var context = new TrayApplicationContext(launchedAtStartup);
         Application.Run(context);
     }
 }
